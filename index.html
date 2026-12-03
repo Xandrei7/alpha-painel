@@ -88,7 +88,19 @@
   .alerta-item .g{font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;height:fit-content;color:#fff;background:var(--aviso)}
   .alerta-item .g.URGENTE{background:var(--perigo)} .alerta-item .g.INFO{background:var(--marca)}
   .alerta-item.lido{opacity:.6}
+  .alerta-item .txt{line-height:1.45}
+  .alerta-item .fazer{margin-top:6px;padding:8px 10px;background:#fff7e6;border-left:4px solid var(--aviso);border-radius:6px}
+  .alerta-item .fazer b{display:block;margin-bottom:2px}
+  .alerta-item .fazer ul{margin:4px 0 0 18px;padding:0}
+  .alerta-item .ok{display:inline-block;margin-top:6px;padding:3px 8px;border-radius:6px;background:#e6f6ec;color:#17643a;font-weight:700}
+  .alerta-item .tec{margin-top:6px;font-size:12px;color:var(--tinta2)}
+  .alerta-item .g.RESOLVIDO{background:#2e8b57}
+  .aprovarBox{margin-top:8px;padding:10px;border:2px solid var(--perigo);border-radius:8px;background:#fff1f1}
+  .aprovarBox p{margin:0 0 8px}
   .escondido{display:none!important}
+  .pill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12.5px;font-weight:800;color:#fff}
+  .pill.verde{background:#1f8a4c} .pill.amarelo{background:#b7791f} .pill.vermelho{background:var(--perigo)} .pill.cinza{background:#6b7280}
+  .obs{font-size:12.5px;color:var(--tinta2);font-weight:500;margin-top:3px;line-height:1.4}
   @media (max-width:720px){
     .cadastro{grid-template-columns:1fr}
     .lista{grid-template-columns:1fr}
@@ -182,7 +194,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const dataBr = (d) => (d ? d.slice(0, 10).split('-').reverse().join('/') : '-');
-  const horaBr = (t) => (t ? new Date(t).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
+  const horaBr = (t) => (t ? new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
   const NOME_STATUS = { ATIVO: 'ATIVO', PROXIMO_DO_VENCIMENTO: 'PRÓXIMO DO VENCIMENTO', VENCIDO: 'VENCIDO', CANCELADO: 'CANCELADO', SUSPENSO: 'SUSPENSO', AGUARDANDO_CONFIRMACAO: 'AGUARDANDO CONFIRMAÇÃO' };
   const NOME_EVENTO = { CADASTRO: 'Cadastro', CONTRATACAO_CONFIRMADA: 'Contratação confirmada (ATIVAR)', RENOVACAO: 'Renovação', SUSPENSAO: 'Suspensão', REATIVACAO: 'Reativação',
@@ -276,12 +288,30 @@
     if (min < 1440) return `há ${Math.floor(min / 60)} h`;
     return `há ${Math.floor(min / 1440)} dia(s)`;
   }
+  // o que o painel sabe AGORA sobre o robo: so confia no estado se a noticia for recente
+  // (o conector manda noticia a cada 15 min; passou de 25 min = noticia velha)
+  function estadoRobo(c) {
+    const min = c.minutos_sem_comunicar, e = c.estado_robo || '', mot = c.motivo_robo ? esc(c.motivo_robo) : '';
+    const pill = (cor, txt) => `<span class="pill ${cor}">${txt}</span>`;
+    if (min == null) return pill('cinza', 'SEM NOTÍCIAS') + '<div class="obs">O robô desse cliente ainda não falou com o servidor.</div>';
+    if (min > 25 || e === 'MT5_SEM_ATUALIZAR') return pill('cinza', 'SEM NOTÍCIAS ' + tempo(min).toUpperCase()) +
+      `<div class="obs">Estado de agora: <b>desconhecido</b> (confira no MT5). Última notícia: ${esc(e.replace(/_/g, ' '))}.<br>
+       Sem notícia = PC ou MT5 desligado, ou conector parado nesse PC.</div>`;
+    if (/^APTO/.test(e)) return pill('verde', 'APTO A RECEBER SINAIS');
+    if (/^AGUARDANDO/.test(e)) return pill('amarelo', 'AGUARDANDO PREGÃO') + '<div class="obs">Normal fora do horário do pregão.</div>';
+    if (/^INICIALIZANDO/.test(e)) return pill('amarelo', 'LIGANDO') + '<div class="obs">O robô acabou de ligar e está lendo o histórico.</div>';
+    if (/^BLOQUEADO/.test(e)) return pill('vermelho', 'BLOQUEADO') + `<div class="obs">${mot || 'sem motivo informado'}</div>`;
+    return pill('cinza', esc(e) || '-') + (mot ? `<div class="obs">${mot}</div>` : '');
+  }
   function cartao(c) {
     const st = c.status, dias = c.dias_restantes;
     const venc = c.vencimento ? `${dataBr(c.vencimento)} <span style="color:var(--tinta2);font-weight:500">(${dias >= 0 ? (dias === 0 ? 'vence hoje' : `faltam ${dias} dia${dias === 1 ? '' : 's'}`) : `venceu há ${-dias} dia${dias === -1 ? '' : 's'}`})</span>` : '-';
-    const robo = c.estado_robo ? `${esc(c.estado_robo)}${c.motivo_robo ? ' - ' + esc(c.motivo_robo) : ''}` : '-';
+    const robo = estadoRobo(c);
     let nota = '';
-    if (c.instalacao_pendente) nota += `<div class="alertinha">Outro computador pediu esta licença em ${horaBr(c.instalacao_pendente_em)}${c.servidor_pendente ? ' (servidor ' + esc(c.servidor_pendente) + ')' : ''}. Se o cliente trocou de PC, use "Aprovar computador novo".</div>`;
+    if (c.instalacao_pendente) nota += `<div class="aprovarBox"><p><b>Um computador NOVO pediu esta licença</b> em ${horaBr(c.instalacao_pendente_em)}${c.servidor_pendente ? ' (servidor ' + esc(c.servidor_pendente) + ')' : ''}.
+      Ele <b>não recebe licença</b> até você aprovar. A "Comunicação" acima ainda é do computador antigo.</p>
+      <p>Foi troca de PC (sua ou do cliente)? Clique no botão. Ninguém trocou de PC? <b>Não aprove.</b></p>
+      <button type="button" class="btn pequeno" data-acao="aprovar" data-conta="${c.conta}">APROVAR ESTE COMPUTADOR NOVO</button></div>`;
     if (st !== 'AGUARDANDO_CONFIRMACAO' && !c.servidor && !c.instalacao_pendente) nota += `<div class="infinha">Aguardando o robô do cliente ligar pela primeira vez (o servidor será identificado sozinho).</div>`;
     if (c.cancelar_no_fim && st !== 'CANCELADO') nota += `<div class="infinha">Cancelamento agendado: não será renovado depois de ${dataBr(c.vencimento)}.</div>`;
     if (st === 'SUSPENSO') nota += `<div class="alertinha">Suspenso em ${horaBr(c.suspenso_em)}: ${esc(c.suspenso_motivo)}</div>`;
@@ -361,6 +391,9 @@
     const c = clientes.find((x) => String(x.conta) === bt.dataset.conta); if (!c) return;
     const quem = `<b>${esc(c.nome || 'Cliente sem nome')}</b> (conta ${c.conta})`;
     const ac = bt.dataset.acao;
+    if (ac === 'aprovar') confirmar({ titulo: 'Aprovar computador novo', botao: 'Aprovar', motivo: true,
+      efeito: `${quem}: o computador que pediu acesso em ${horaBr(c.instalacao_pendente_em)} passa a receber a licença. <b>O computador antigo deixa de receber.</b> Faça isso só se houve troca de PC.`,
+      executar: (chave, m) => api('aprovar_instalacao', { conta: c.conta, motivo: m }) });
     if (ac === 'ativar') confirmar({ titulo: 'Confirmar a contratação', botao: 'Confirmar e ativar',
       efeito: `${quem}: a licença passa a valer a partir de <b>hoje</b> por 3 meses de calendário. Use só depois de confirmar o pagamento.`,
       executar: (chave) => api('ativar', { conta: c.conta, chave }) });
@@ -434,11 +467,31 @@
     if (b.dataset.aba === 'alertas') carregaAlertas();
     if (b.dataset.aba === 'config') carregaConfig();
   });
+  // separa o texto do alerta em partes faceis de ler
+  function textoAlerta(m) {
+    const linhas = String(m || '').split('\n');
+    let topo = [], fazer = [], itens = [], ok = '', tec = '';
+    let emFazer = false;
+    for (const l of linhas) {
+      if (/^RESOLVIDO/.test(l)) ok = l;
+      else if (/^\(detalhe técnico:/.test(l)) tec = l.replace(/^\(detalhe técnico:\s*/, '').replace(/\)$/, '');
+      else if (/^O QUE FAZER:?/.test(l)) { emFazer = true; const r = l.replace(/^O QUE FAZER:?\s*/, ''); if (r) fazer.push(r); }
+      else if (emFazer && /^- /.test(l)) itens.push(l.slice(2));
+      else if (emFazer) fazer.push(l);
+      else topo.push(l);
+    }
+    let h = `<div class="txt">${topo.map(esc).join('<br>')}</div>`;
+    if (!ok && (fazer.length || itens.length)) h += `<div class="fazer"><b>O que fazer:</b>${fazer.map(esc).join('<br>')}${itens.length ? '<ul>' + itens.map((i) => '<li>' + esc(i) + '</li>').join('') + '</ul>' : ''}</div>`;
+    if (ok) h += `<div class="ok">✔ ${esc(ok.replace(/^RESOLVIDO:?\s*/, 'Resolvido: '))}</div>`;
+    if (tec) h += `<div class="tec">Detalhe técnico: ${esc(tec)}</div>`;
+    return { html: h, resolvido: !!ok };
+  }
   async function carregaAlertas() {
     const j = await api('alertas');
     if (!j.ok) return aviso(j.erro, true);
-    $('#listaAlertas').innerHTML = j.alertas.length ? j.alertas.map((a) => `<div class="alerta-item ${a.lido ? 'lido' : ''}"><span class="g ${a.gravidade}">${a.gravidade}</span>
-      <div><div style="font-size:12.5px;color:var(--tinta2)">${horaBr(a.criado_em)}${a.conta ? ' | conta ' + a.conta : ''}</div>${esc(a.mensagem)}</div></div>`).join('') : '<p class="vazio">Nenhum alerta.</p>';
+    $('#listaAlertas').innerHTML = j.alertas.length ? j.alertas.map((a) => { const t = textoAlerta(a.mensagem);
+      return `<div class="alerta-item ${a.lido ? 'lido' : ''}"><span class="g ${t.resolvido ? 'RESOLVIDO' : a.gravidade}">${t.resolvido ? 'RESOLVIDO' : a.gravidade}</span>
+      <div><div style="font-size:12.5px;color:var(--tinta2)">${horaBr(a.criado_em)}${a.conta ? ' | conta ' + a.conta : ''}</div>${t.html}</div></div>`; }).join('') : '<p class="vazio">Nenhum alerta.</p>';
   }
   $('#btnLidos').addEventListener('click', async () => { await api('alertas_lidos'); await carregaAlertas(); await carregar(); });
   async function carregaConfig() {
