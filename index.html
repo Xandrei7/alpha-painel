@@ -97,9 +97,12 @@
   .alerta-item .g.RESOLVIDO{background:#2e8b57}
   .aprovarBox{margin-top:8px;padding:10px;border:2px solid var(--perigo);border-radius:8px;background:#fff1f1}
   .aprovarBox p{margin:0 0 8px}
+  .aprovarBox.antigo{border-color:#b7791f;background:#fff8eb}
   .escondido{display:none!important}
   .pill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12.5px;font-weight:800;color:#fff}
-  .pill.verde{background:#1f8a4c} .pill.amarelo{background:#b7791f} .pill.vermelho{background:var(--perigo)} .pill.cinza{background:#6b7280}
+  .pill.onde{background:#334155;margin-right:6px} .pill.verde{background:#1f8a4c} .pill.amarelo{background:#b7791f} .pill.vermelho{background:var(--perigo)} .pill.cinza{background:#6b7280} .pill.azul{background:#2456c8}
+  .res{margin-top:4px;font-size:13px;font-weight:700;color:var(--tinta)}
+  .fazer2{margin-top:5px;padding:6px 8px;background:#fff7e6;border-left:4px solid var(--aviso);border-radius:6px;font-size:12.5px;font-weight:500;line-height:1.4}
   .obs{font-size:12.5px;color:var(--tinta2);font-weight:500;margin-top:3px;line-height:1.4}
   @media (max-width:720px){
     .cadastro{grid-template-columns:1fr}
@@ -201,6 +204,7 @@
     CANCELAMENTO_IMEDIATO: 'Cancelamento imediato', CANCELAMENTO_AGENDADO: 'Cancelamento agendado (fim do período)', CANCELAMENTO_EFETIVADO: 'Cancelamento efetivado no fim do período',
     VINCULO_AUTOMATICO: 'Terminal vinculado automaticamente', DIVERGENCIA_SERVIDOR: 'Terminal em servidor diferente (licença não enviada)',
     OUTRO_COMPUTADOR: 'Outro computador pediu a licença', INSTALACAO_APROVADA: 'Computador novo aprovado', VINCULO_RESETADO: 'Vínculo apagado',
+    COMPUTADOR_ANTIGO_TRAVADO: 'Computador antigo travado (recebeu licença suspensa)',
     EDICAO: 'Cadastro editado', LICENCA_BAIXADA_MANUALMENTE: 'Licença baixada pelo painel', CONFIG: 'Configuração alterada' };
   const NOME_CFG = { tolerancia_horas: 'Tolerância sem internet (horas)', consulta_minutos: 'Consulta do robô (minutos)', dias_proximo_vencimento: 'Dias para "próximo do vencimento"',
     alertas_dias: 'Avisar faltando (dias)', silencio_minutos: 'Alerta de silêncio (minutos, dia útil 10h-17h)', vinculo_exige_aprovacao: 'Aprovar o 1º terminal no painel (sim/nao)',
@@ -290,27 +294,78 @@
   }
   // o que o painel sabe AGORA sobre o robo: so confia no estado se a noticia for recente
   // (o conector manda noticia a cada 15 min; passou de 25 min = noticia velha)
+  // dica pratica para cada motivo de bloqueio (mesmas regras do alerta do servidor)
+  function dicaBloqueio(m) {
+    const t = (m || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    if (/permitir algo trading/.test(t)) return 'No MT5 desse computador: clique no gráfico do robô, aperte F7, aba "Comum", marque "Permitir Algo Trading" e OK.';
+    if (/algo trading/.test(t)) return 'No MT5 desse computador: clique no botão "Algo Trading" da barra de cima até ficar VERDE.';
+    if (/computador nao autorizado|outro computador/.test(t)) return 'Licença de outro computador. Se houve troca de PC: "Mais..." → "Aprovar computador novo".';
+    if (/nao encontrado|verificacao indisponivel/.test(t)) return 'Esse computador ainda não recebeu a licença: rode o INSTALAR_ALPHA_STRIKER nele (ou aprove o computador novo).';
+    if (/suspens/.test(t)) return 'Licença SUSPENSA: use REATIVAR.';
+    if (/cancelad/.test(t)) return 'Licença CANCELADA: use RENOVAR +3 MESES.';
+    if (/vencid/.test(t)) return 'Licença VENCIDA: use RENOVAR +3 MESES.';
+    if (/desconect|sem conexao|internet/.test(t)) return 'MT5 sem conexão com a corretora: confira a internet e o login do MT5.';
+    if (/instancia|outro robo|duplicad/.test(t)) return 'Mais de um robô na mesma conta: deixe só UM gráfico com o ALPHA STRIKER.';
+    if (/historico|contrato/.test(t)) return 'O MT5 está carregando o histórico: normalmente resolve sozinho em 1 a 5 min.';
+    if (/limite diario/.test(t)) return 'Limite diário de perda atingido: volta sozinho no próximo pregão.';
+    if (/emergencia|bloqueio de seguranca/.test(t)) return 'Travado por segurança: confira a conta e clique em LIBERAR ENTRADAS no gráfico.';
+    return 'Veja a linha [FALHA] no quadro do robô, no MT5 desse computador.';
+  }
+  // o que o painel sabe AGORA sobre o robo. O conector 2.0 manda noticia a cada 60 s:
+  // passou de 3 min sem noticia, o painel NAO finge saber e explica o motivo e o que fazer.
   function estadoRobo(c) {
-    const min = c.minutos_sem_comunicar, e = c.estado_robo || '', mot = c.motivo_robo ? esc(c.motivo_robo) : '';
+    const seg = c.segundos_sem_comunicar != null ? c.segundos_sem_comunicar : (c.minutos_sem_comunicar != null ? c.minutos_sem_comunicar * 60 : null);
+    const min = seg == null ? null : Math.floor(seg / 60);
+    const e = c.estado_robo || '', mot = c.motivo_robo || '';
+    const conAntigo = !c.conector_versao || /1\.0/.test(c.conector_versao);
     const pill = (cor, txt) => `<span class="pill ${cor}">${txt}</span>`;
-    if (min == null) return pill('cinza', 'SEM NOTÍCIAS') + '<div class="obs">O robô desse cliente ainda não falou com o servidor.</div>';
-    if (min > 25 || e === 'MT5_SEM_ATUALIZAR') return pill('cinza', 'SEM NOTÍCIAS ' + tempo(min).toUpperCase()) +
-      `<div class="obs">Estado de agora: <b>desconhecido</b> (confira no MT5). Última notícia: ${esc(e.replace(/_/g, ' '))}.<br>
-       Sem notícia = PC ou MT5 desligado, ou conector parado nesse PC.</div>`;
-    if (/^APTO/.test(e)) return pill('verde', 'APTO A RECEBER SINAIS');
-    if (/^AGUARDANDO/.test(e)) return pill('amarelo', 'AGUARDANDO PREGÃO') + '<div class="obs">Normal fora do horário do pregão.</div>';
-    if (/^INICIALIZANDO/.test(e)) return pill('amarelo', 'LIGANDO') + '<div class="obs">O robô acabou de ligar e está lendo o histórico.</div>';
-    if (/^BLOQUEADO/.test(e)) return pill('vermelho', 'BLOQUEADO') + `<div class="obs">${mot || 'sem motivo informado'}</div>`;
-    return pill('cinza', esc(e) || '-') + (mot ? `<div class="obs">${mot}</div>` : '');
+    const res = c.resultado_robo ? `<div class="res">${esc(c.resultado_robo)}</div>` : '';
+    const fazer = (txt) => `<div class="fazer2"><b>O que fazer:</b> ${txt}</div>`;
+    if (seg == null) return pill('cinza', 'SEM NOTÍCIAS') + '<div class="obs">O robô desse cliente ainda não falou com o servidor.</div>' +
+      fazer('instale o ALPHA STRIKER no computador do cliente (INSTALAR_ALPHA_STRIKER) e abra o MT5 com a conta dele.');
+    if (seg > 180) {
+      let causa, acao;
+      if (e === 'MT5_SEM_ATUALIZAR') { causa = 'Na última notícia o computador estava ligado, mas o <b>MT5 estava fechado</b> (ou o robô fora do gráfico).';
+        acao = 'abra o MT5 nesse computador. Se o gráfico do robô não aparecer, reinicie o computador (o MT5 abre sozinho no WIN M2 com o robô).'; }
+      else if (conAntigo) { causa = 'Esse computador está com o <b>conector antigo</b> (manda notícia só a cada 15 min e às vezes para).';
+        acao = 'rode o INSTALAR_ALPHA_STRIKER novo nesse computador (link do Drive). Depois disso o painel atualiza a cada 1 minuto.'; }
+      else { causa = 'O computador está <b>desligado, hibernando ou sem internet</b>, ou o conector desse computador parou.';
+        acao = 'confira se o computador está ligado e com internet. Se estiver, rode de novo o INSTALAR_ALPHA_STRIKER nele (religa o conector).'; }
+      const pregao = c.pregao_agora ? '' : ' Fora do horário do pregão isso é normal se o computador estiver desligado.';
+      return pill('cinza', 'SEM NOTÍCIA ' + tempo(min).toUpperCase()) +
+        `<div class="obs">Estado de agora: <b>desconhecido</b>. Última notícia (${horaBr(c.ultima_comunicacao)}): ${esc(e.replace(/_/g, ' '))}.<br>${causa}${pregao}</div>` + fazer(acao);
+    }
+    const aoVivo = `<div class="obs">ao vivo: notícia de ${seg < 60 ? seg + ' s' : min + ' min'} atrás</div>`;
+    if (/^EM_OPERACAO/.test(e)) return pill('azul', 'EM OPERAÇÃO') + res + aoVivo;
+    if (/^APTO/.test(e)) return pill('verde', 'APTO A RECEBER SINAIS') + res + aoVivo;
+    if (/^AGUARDANDO/.test(e)) return pill('amarelo', 'AGUARDANDO PREGÃO') + '<div class="obs">Normal fora do horário do pregão.</div>' + res + aoVivo;
+    if (/^INICIALIZANDO/.test(e)) return pill('amarelo', 'LIGANDO') + '<div class="obs">O robô acabou de ligar e está lendo o histórico (1 a 5 min).</div>' + aoVivo;
+    if (/^BLOQUEADO/.test(e)) return pill('vermelho', 'BLOQUEADO') + `<div class="obs">${esc(mot) || 'sem motivo informado'}</div>` + fazer(dicaBloqueio(mot)) +
+      '<div class="obs">Posição aberta continua protegida (stop e alvo).</div>' + res + aoVivo;
+    return pill('cinza', esc(e) || '-') + (mot ? `<div class="obs">${esc(mot)}</div>` : '') + res + aoVivo;
+  }
+  // 3.0: onde o robo desse cliente roda (o conector 2.1 e o robo 3.0 dizem)
+  function ondeRoda(txt) {
+    if (!txt) return '';
+    if (/VPS MQL5/i.test(txt)) return 'VPS MQL5';
+    if (/VPS Windows/i.test(txt)) return 'VPS WINDOWS';
+    if (/\(PC\)/.test(txt)) return 'PC';
+    return 'PC (conector antigo)';
   }
   function cartao(c) {
     const st = c.status, dias = c.dias_restantes;
     const venc = c.vencimento ? `${dataBr(c.vencimento)} <span style="color:var(--tinta2);font-weight:500">(${dias >= 0 ? (dias === 0 ? 'vence hoje' : `faltam ${dias} dia${dias === 1 ? '' : 's'}`) : `venceu há ${-dias} dia${dias === -1 ? '' : 's'}`})</span>` : '-';
-    const robo = estadoRobo(c);
+    const onde = ondeRoda(c.conector_versao);
+    const robo = (onde ? `<span class="pill onde" title="onde o robô roda">${onde}</span>` : '') + estadoRobo(c);
     let nota = '';
-    if (c.instalacao_pendente) nota += `<div class="aprovarBox"><p><b>Um computador NOVO pediu esta licença</b> em ${horaBr(c.instalacao_pendente_em)}${c.servidor_pendente ? ' (servidor ' + esc(c.servidor_pendente) + ')' : ''}.
+    const origemPend = ondeRoda(c.instalacao_pendente_origem);
+    if (c.instalacao_pendente && c.instalacao_pendente_antiga) nota += `<div class="aprovarBox antigo"><p><b>O computador ANTIGO desta conta${origemPend ? ' (' + origemPend + ')' : ''} continua ligado</b> (última vez ${horaBr(c.instalacao_pendente_em)}).
+      Ele já está <b>TRAVADO</b>: recebeu licença suspensa e <b>não abre entradas</b>. Não existe ordem duplicada.</p>
+      <p>O normal é <b>NÃO</b> clicar: peça ao cliente para fechar o MT5 nesse computador antigo. Só clique se o cliente quiser <b>VOLTAR</b> para ele (aí o atual é que fica travado).</p>
+      <button type="button" class="btn pequeno sec" data-acao="aprovar" data-conta="${c.conta}">VOLTAR PARA O COMPUTADOR ANTIGO</button></div>`;
+    else if (c.instalacao_pendente) nota += `<div class="aprovarBox"><p><b>Um computador NOVO pediu esta licença</b> em ${horaBr(c.instalacao_pendente_em)}${c.servidor_pendente ? ' (servidor ' + esc(c.servidor_pendente) + ')' : ''}${origemPend ? '. Ele é: <b>' + origemPend + '</b>' : ''}.
       Ele <b>não recebe licença</b> até você aprovar. A "Comunicação" acima ainda é do computador antigo.</p>
-      <p>Foi troca de PC (sua ou do cliente)? Clique no botão. Ninguém trocou de PC? <b>Não aprove.</b></p>
+      <p>Foi troca de PC ou o cliente passou para uma VPS? Clique no botão: o computador antigo é <b>travado na hora</b> (não abre entradas). Ninguém trocou? <b>Não aprove.</b></p>
       <button type="button" class="btn pequeno" data-acao="aprovar" data-conta="${c.conta}">APROVAR ESTE COMPUTADOR NOVO</button></div>`;
     if (st !== 'AGUARDANDO_CONFIRMACAO' && !c.servidor && !c.instalacao_pendente) nota += `<div class="infinha">Aguardando o robô do cliente ligar pela primeira vez (o servidor será identificado sozinho).</div>`;
     if (c.cancelar_no_fim && st !== 'CANCELADO') nota += `<div class="infinha">Cancelamento agendado: não será renovado depois de ${dataBr(c.vencimento)}.</div>`;
@@ -392,7 +447,7 @@
     const quem = `<b>${esc(c.nome || 'Cliente sem nome')}</b> (conta ${c.conta})`;
     const ac = bt.dataset.acao;
     if (ac === 'aprovar') confirmar({ titulo: 'Aprovar computador novo', botao: 'Aprovar', motivo: true,
-      efeito: `${quem}: o computador que pediu acesso em ${horaBr(c.instalacao_pendente_em)} passa a receber a licença. <b>O computador antigo deixa de receber.</b> Faça isso só se houve troca de PC.`,
+      efeito: `${quem}: o computador que pediu acesso em ${horaBr(c.instalacao_pendente_em)} passa a receber a licença. <b>O computador antigo é travado na hora</b> (recebe licença suspensa e não abre entradas). Faça isso só se houve troca de PC ou mudança para VPS.`,
       executar: (chave, m) => api('aprovar_instalacao', { conta: c.conta, motivo: m }) });
     if (ac === 'ativar') confirmar({ titulo: 'Confirmar a contratação', botao: 'Confirmar e ativar',
       efeito: `${quem}: a licença passa a valer a partir de <b>hoje</b> por 3 meses de calendário. Use só depois de confirmar o pagamento.`,
@@ -445,7 +500,7 @@
           if (!j.ok) { $('#dErro').textContent = j.erro; $('#dErro').classList.remove('escondido'); $('#eOk').disabled = false; return; } dlg.close(); aviso(j.mensagem); carregar(); };
       };
       $('#mAprovar').onclick = () => confirmar({ titulo: 'Aprovar computador novo', botao: 'Aprovar', motivo: true,
-        efeito: `O computador que pediu acesso em ${horaBr(c.instalacao_pendente_em)} passa a receber a licença. <b>O computador antigo deixa de receber.</b> Faça isso só se o cliente confirmou a troca de PC.`,
+        efeito: `O computador que pediu acesso em ${horaBr(c.instalacao_pendente_em)} passa a receber a licença. <b>O computador antigo é travado na hora</b> (recebe licença suspensa e não abre entradas). Faça isso só se o cliente confirmou a troca de PC ou a mudança para VPS.`,
         executar: (chave, m) => api('aprovar_instalacao', { conta: c.conta, motivo: m }) });
       $('#mReset').onclick = () => confirmar({ titulo: 'Apagar vínculo', botao: 'Apagar vínculo', perigo: true, motivo: true, motivoObrig: true,
         efeito: `O próximo terminal que ligar com a conta ${c.conta} será vinculado automaticamente. Use só em caso de erro de vínculo.`,
@@ -516,7 +571,8 @@
     $('#quem').textContent = sessao.email || '';
     try { await carregar(); } catch (err) { aviso(err.message, true); }
   }
-  setInterval(() => { if (sessao && !document.hidden && !dlg.open) carregar().catch(() => {}); }, 60000);
+  // painel quase em tempo real: recarrega a cada 20 s (o conector manda noticia a cada 60 s)
+  setInterval(() => { if (sessao && !document.hidden && !dlg.open) carregar().catch(() => {}); }, 20000);
   if (sessao) entrar();
 })();
 </script>
